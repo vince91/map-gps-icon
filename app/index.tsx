@@ -1,36 +1,92 @@
-import {Alert, Button, Text, View} from 'react-native';
-import MapsIndoors from "@mapsindoors/react-native-maps-indoors-mapbox";
-import {useRouter} from "expo-router";
+import {NativeEventEmitter} from 'react-native';
+import MapsIndoors, {
+  MapControl,
+  MapView,
+  MPCameraPosition,
+  MPCameraUpdate,
+  MPMapConfig
+} from "@mapsindoors/react-native-maps-indoors-mapbox";
+import {GestureHandlerRootView} from "react-native-gesture-handler";
+import {useEffect, useState} from "react";
+import {applyPositionIndicatorIcon, FixedPositionProvider} from "@/src/PositionProvider";
+import {showDirections} from "@/src/Directions";
 
 
 export default function MapScreen() {
-  const router = useRouter();
-  const handleMapCacheLoad = async () => {
-    const apiKey = process.env.EXPO_PUBLIC_MAPSINDOORS_API_KEY;
+  const [width, setWidth] = useState<number>();
+  const [height, setHeight] = useState<number>();
 
-    if (!apiKey) {
-      Alert.alert("No API key found");
-      return;
-    }
 
+  const load = async () => {
     try {
-      await MapsIndoors.cacheData(apiKey)
-      Alert.alert("Map cache loaded successfully")
-    } catch (e) {
-      Alert.alert("Error loading map cache")
-    }
-  }
+      const apiKey = process.env.EXPO_PUBLIC_MAPSINDOORS_API_KEY;
 
-  const handleGoToMap = () => {
-    router.navigate("/map")
-  }
+      if (!apiKey) {
+        console.error("No API key provided");
+        return;
+      }
+
+      console.log('Loading MapsIndoors...');
+      await MapsIndoors.load(apiKey);
+
+
+      console.log('Creating MapControl...');
+
+      const mapControl = await MapControl.create(new MPMapConfig({
+        useDefaultMapsIndoorsStyle: true,
+        mapsIndoorsTransitionLevel: 0
+      }), NativeEventEmitter);
+
+      console.log('Setting up fixed position provider...');
+      const positionProvider = new FixedPositionProvider();
+      await MapsIndoors.setPositionProvider(positionProvider);
+      await mapControl.showUserPosition(true);
+      await applyPositionIndicatorIcon();
+      positionProvider.start();
+
+      console.log('Moving to venue...');
+      const venue = (await MapsIndoors.getVenues()).getAll()[0];
+
+      const cameraPosition = MPCameraPosition.create({
+        target: venue.position,
+        zoom: 16.5 // set the zoom level to the minimum level to see the venue details
+      });
+
+      await mapControl.moveCamera(
+        MPCameraUpdate.fromCameraPosition(cameraPosition)
+      );
+
+      console.log('Showing directions...');
+      // Draws the route and re-frames the camera to fit the whole itinerary.
+      await showDirections();
+
+      console.log('Done!');
+
+    } catch (e) {
+      console.error('Error while loading MapsIndoors:', e);
+    }
+  };
+
+  // Load MapsIndoors when the app mounts, i.e. the MapView should be ready.
+  useEffect(() => {
+    load().catch((reason) => {
+      console.error('MapsIndoors failed to load:', reason)
+    });
+  }, []);
 
   return (
-    <View style={{padding: 50, gap: 20}}>
-      <Button title="1. Load map cache" onPress={handleMapCacheLoad}/>
-      <Text>2. Disable network for this device</Text>
-      <Button title="3.Go to map" onPress={handleGoToMap}/>
-    </View>
+    <GestureHandlerRootView style={{flex: 1}} onLayout={(event) => {
+      const {width, height} = event.nativeEvent.layout;
+      setWidth(width);
+      setHeight(height);
+    }}>
+
+      {width && height && <MapView style={{
+        width: width,
+        height: height,
+        flex: 1,
+      }}/>}
+    </GestureHandlerRootView>
 
   );
 }
